@@ -12,7 +12,7 @@ import me.saffer.sill.android.protocol.StreamSettings
  * sent before the connection's first kind 16. Pure: no clock or socket of its own.
  */
 class SettingsLedger {
-    enum class Field { MAX_FPS, BITRATE, CAPTURE_SCALE, PRIORITIZE_SPEED, VIRTUAL_DISPLAY, DIRECT_WIRELESS, SEND_AUDIO }
+    enum class Field { MAX_FPS, BITRATE, CAPTURE_SCALE, PRIORITIZE_SPEED, VIRTUAL_DISPLAY, DIRECT_WIRELESS, SEND_AUDIO, VIRTUAL_DESKTOP, VIRTUAL_DESKTOP_APPS }
 
     private data class Pick(val token: Int, val value: Any, val at: Long)
 
@@ -50,6 +50,14 @@ class SettingsLedger {
         }
         if (s.sendAudio != null && wanted.sendAudio != s.sendAudio) {
             out = out.copy(sendAudio = wanted.sendAudio); fields += Field.SEND_AUDIO to wanted.sendAudio!!
+        }
+        if (host?.sessionPaired == true) {
+            if (host?.settings?.virtualDesktop != null && wanted.virtualDesktop != s.virtualDesktop) {
+                out = out.copy(virtualDesktop = wanted.virtualDesktop); fields += Field.VIRTUAL_DESKTOP to wanted.virtualDesktop!!
+            }
+            if (host?.settings?.virtualDesktopApps != null && wanted.virtualDesktopApps != s.virtualDesktopApps) {
+                out = out.copy(virtualDesktopApps = wanted.virtualDesktopApps); fields += Field.VIRTUAL_DESKTOP_APPS to wanted.virtualDesktopApps!!
+            }
         }
         if (out.isEmpty) return null
         val token = nextToken++
@@ -91,6 +99,8 @@ class SettingsLedger {
         Field.VIRTUAL_DISPLAY -> s.virtualDisplay
         Field.DIRECT_WIRELESS -> s.directWireless
         Field.SEND_AUDIO -> s.sendAudio
+        Field.VIRTUAL_DESKTOP -> s.virtualDesktop
+        Field.VIRTUAL_DESKTOP_APPS -> s.virtualDesktopApps
     }
 
     private fun with(f: Field, v: Any, s: StreamSettings): StreamSettings = when (f) {
@@ -101,5 +111,7 @@ class SettingsLedger {
         Field.VIRTUAL_DISPLAY -> s.copy(virtualDisplay = v as Boolean)
         Field.DIRECT_WIRELESS -> s.copy(directWireless = v as Boolean)
         Field.SEND_AUDIO -> s.copy(sendAudio = v as Boolean)
+        Field.VIRTUAL_DESKTOP -> s.copy(virtualDesktop = v as Boolean)
+        Field.VIRTUAL_DESKTOP_APPS -> s.copy(virtualDesktopApps = v as Boolean)
     }
 }

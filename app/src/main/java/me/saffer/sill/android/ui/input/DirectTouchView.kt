@@ -204,7 +204,7 @@ class DirectTouchView(context: Context, private val client: SillClient) : View(c
                 tapAllowed = true
                 downX = e.x; downY = e.y
                 lastCx = e.x; lastCy = e.y
-                handler.postDelayed(longPress, 450)
+                handler.postAtTime(longPress, e.downTime + 450)
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
                 val i = e.actionIndex

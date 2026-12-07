@@ -83,7 +83,7 @@ class Session(
     fun send(kind: Int, payload: ByteArray = Wire.EMPTY) {
         synchronized(lock) {
             if (ended.get()) return
-            if (kind == Kind.INPUT) flushMoveLocked()
+            if (kind == Kind.INPUT || kind == Kind.NEXT_DISPLAY) flushMoveLocked()
             outbox.put(Wire.encode(kind, payload))
             if (kind == Kind.INPUT) inputsOnSession++
         }

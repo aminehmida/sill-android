@@ -6,6 +6,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -83,6 +84,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
@@ -96,6 +103,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import me.saffer.sill.android.client.Keys
 import me.saffer.sill.android.client.SillClient
 import me.saffer.sill.android.protocol.KeyMods
+import me.saffer.sill.android.protocol.DesktopDisplays
 import me.saffer.sill.android.protocol.LockedMac
 import me.saffer.sill.android.protocol.StreamSource
 import me.saffer.sill.android.protocol.TextScale
@@ -122,9 +130,15 @@ class Latch {
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun StreamScreen(client: SillClient) {
+fun StreamScreen(client: SillClient, fullScreen: Boolean = false, onFullScreen: (Boolean) -> Unit = {}) {
     var overlay by remember { mutableStateOf(Overlay.NONE) }
     var confirmLeave by remember { mutableStateOf(false) }
+    LaunchedEffect(client.phase) {
+        if (client.phase !is SillClient.Phase.Streaming) onFullScreen(false)
+    }
+    LaunchedEffect(client.active, client.lockShade) {
+        if (client.active == StreamSource.None || client.lockShade != null) onFullScreen(false)
+    }
     val latch = remember { Latch() }
     var sink by remember { mutableStateOf<KeyboardSink?>(null) }
     // The picture's zoom: the screen's, so a turn's other layout keeps it (iOS's StreamZoomModel).
@@ -145,6 +159,21 @@ fun StreamScreen(client: SillClient) {
         if (overlay == Overlay.NONE) sink?.requestFocus()
     }
 
+    var restoreKeyboard by remember { mutableStateOf(false) }
+    LaunchedEffect(fullScreen) {
+        if (fullScreen) {
+            restoreKeyboard = keyboardWanted || imeVisible
+            sink?.hide()
+            keyboardWanted = false
+            overlay = Overlay.NONE
+            latch.spend()
+        } else if (restoreKeyboard) {
+            restoreKeyboard = false
+            keyboardWanted = true
+            sink?.show()
+        }
+    }
+
     fun toggleKeyboard() {
         val s = sink ?: return
         keyboardByFocus = false
@@ -155,7 +184,7 @@ fun StreamScreen(client: SillClient) {
     LaunchedEffect(client.textFocusCount) {
         val focus = client.macTextFocus ?: return@LaunchedEffect
         val s = sink ?: return@LaunchedEffect
-        if (!client.autoKeyboard || overlay != Overlay.NONE) return@LaunchedEffect
+        if (fullScreen || !client.autoKeyboard || overlay != Overlay.NONE) return@LaunchedEffect
         val up = keyboardWanted || imeVisible
         if (focus.editable && !up) { keyboardWanted = true; keyboardByFocus = true; s.show() }
         else if (!focus.editable && up && keyboardByFocus) { keyboardWanted = false; keyboardByFocus = false; s.hide() }
@@ -170,6 +199,7 @@ fun StreamScreen(client: SillClient) {
 
     BackHandler(enabled = true) {
         when {
+            fullScreen -> onFullScreen(false)
             overlay != Overlay.NONE -> overlay = Overlay.NONE
             else -> confirmLeave = true
         }
@@ -179,7 +209,7 @@ fun StreamScreen(client: SillClient) {
         client = client, overlay = overlay, keyboardUp = keyboardWanted || imeVisible,
         onApps = { open(Overlay.APPS) }, onSettings = { open(Overlay.SETTINGS) }, onMenus = { open(Overlay.MENUS) },
         onScale = { open(Overlay.SCALE) }, onKeyboard = { toggleKeyboard() },
-        onDesktop = { client.select(StreamSource.Desktop) },
+        onDesktop = { client.tapDesktop() },
     )
 
     BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
@@ -214,11 +244,18 @@ fun StreamScreen(client: SillClient) {
             modifier = Modifier.size(1.dp),
         )
         when {
+            fullScreen -> StreamPicture(client,
+                Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.displayCutout)
+                    .semantics {
+                        contentDescription = "${client.macName}’s picture. Sill’s controls are hidden."
+                        onClick("Show Controls") { onFullScreen(false); true }
+                    },
+                onTouched = { false }, chipShown = false, zoom = zoom, composing = null)
             !portrait -> Column(Modifier.fillMaxSize()) {
                 LandscapeBar(bar)
                 StreamPicture(
                     client, Modifier.weight(1f).fillMaxWidth().then(if (imeVisible) Modifier.imePadding() else Modifier),
-                    reportSize = !imeVisible, onTouched = closePanel, chipCorner = Alignment.TopEnd, chipShown = overlay == Overlay.NONE, zoom = zoom, composing = sink?.composingText,
+                    reportSize = !imeVisible || (client.fitAboveKeyboard && client.active is StreamSource.Window), onTouched = closePanel, chipCorner = Alignment.TopEnd, chipShown = overlay == Overlay.NONE, zoom = zoom, composing = sink?.composingText,
                 )
             }
             wide && foldTop != null && foldTop > 160.dp -> Column(Modifier.fillMaxSize().navigationBarsPadding()) {
@@ -265,7 +302,7 @@ fun StreamScreen(client: SillClient) {
         // picture's bottom left instead.
         val imeTopPx = constraints.maxHeight - WindowInsets.ime.getBottom(density)
         val rowPx = with(density) { 52.dp.toPx() }
-        if (portrait && imeVisible && keyRowBottom > imeTopPx) {
+        if (!fullScreen && portrait && imeVisible && keyRowBottom > imeTopPx) {
             val roomAboveKeyboard = fold == null || imeTopPx - rowPx >= fold.second
             if (roomAboveKeyboard) {
                 Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().imePadding().background(SillColors.bar)) {
@@ -292,7 +329,7 @@ fun StreamScreen(client: SillClient) {
         Box(Modifier.fillMaxSize().padding(top = panelTop)) {
             when (overlay) {
                 Overlay.APPS -> AppsPanel(client, Modifier.align(Alignment.TopStart), onDone = { overlay = Overlay.NONE })
-                Overlay.SETTINGS -> SettingsPanel(client, Modifier.align(Alignment.TopEnd), onDone = { overlay = Overlay.NONE }, onDisconnect = { overlay = Overlay.NONE; client.disconnect() })
+                Overlay.SETTINGS -> SettingsPanel(client, Modifier.align(Alignment.TopEnd), onDone = { overlay = Overlay.NONE }, onDisconnect = { overlay = Overlay.NONE; client.disconnect() }, onFullScreen = { overlay = Overlay.NONE; onFullScreen(true) })
                 Overlay.MENUS -> MenusPanel(client, Modifier.align(Alignment.TopEnd), onDone = { overlay = Overlay.NONE })
                 Overlay.SCALE -> ScalePanel(client, Modifier.align(Alignment.TopEnd), onDone = { overlay = Overlay.NONE })
                 Overlay.NONE -> Unit
@@ -308,7 +345,7 @@ fun StreamScreen(client: SillClient) {
             else if (overlay != Overlay.NONE) linkLine = null
             else { kotlinx.coroutines.delay(me.saffer.sill.android.protocol.AwayCopy.LINGER_MS); linkLine = null }
         }
-        if (client.notice == null) linkLine?.let { n ->
+        if (!fullScreen && client.notice == null) linkLine?.let { n ->
             Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 28.dp, start = 24.dp, end = 24.dp)
                 .clip(RoundedCornerShape(14.dp)).background(Color(0xE6202226)).padding(horizontal = 16.dp, vertical = 10.dp)
                 .semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite }) {
@@ -317,7 +354,7 @@ fun StreamScreen(client: SillClient) {
         }
 
         // The Mac's notices, the reconnect, the HUD.
-        client.notice?.let { n ->
+        if (!fullScreen) client.notice?.let { n ->
             Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 28.dp, start = 24.dp, end = 24.dp)
                 .clip(RoundedCornerShape(14.dp)).background(Color(0xE6202226)).padding(horizontal = 16.dp, vertical = 10.dp)) {
                 Text(n, fontSize = 14.sp)
@@ -333,7 +370,7 @@ fun StreamScreen(client: SillClient) {
                 }
             }
         }
-        if (client.showHud) client.stats?.let { s ->
+        if (!fullScreen && client.showHud) client.stats?.let { s ->
             Text(
                 "${s.fps} fps · age ${s.frameAgeMs} ms · dec ${client.decoder.decodeLatencyMs} ms · rtt ${s.rttMs}/${s.rttMaxMs} ms · ${client.videoSize?.let { "${it.first}×${it.second}" } ?: "–"}",
                 fontSize = 11.sp, color = Color(0xFFB6FFB0),
@@ -371,7 +408,7 @@ private fun LandscapeBar(a: BarActions) {
         if (a.client.hasMenus) BarButton(Icons.Filled.Menu, "Menus", a.overlay == Overlay.MENUS, a.onMenus)
         ScaleButton(a.client, a.overlay == Overlay.SCALE, a.onScale)
         BarButton(Icons.Filled.Keyboard, if (a.keyboardUp) "Hide the keyboard" else "Show the keyboard", a.keyboardUp, a.onKeyboard)
-        BarButton(Icons.Filled.DesktopMac, "Desktop", a.client.active == StreamSource.Desktop, a.onDesktop)
+        BarButton(Icons.Filled.DesktopMac, a.client.desktopButton.label, a.client.active == StreamSource.Desktop, a.onDesktop, desktop = a.client.desktopButton)
         BarButton(Icons.Filled.Tune, "Settings", a.overlay == Overlay.SETTINGS, a.onSettings)
     }
 }
@@ -384,36 +421,70 @@ private fun PhoneButtons(a: BarActions, withMenus: Boolean = false) {
         if (withMenus && a.client.hasMenus) WideButton(Icons.Filled.Menu, "Menus", a.overlay == Overlay.MENUS, a.onMenus)
         WideButton(null, "Aa", a.overlay == Overlay.SCALE, a.onScale, label = scaleTitle(a.client), enabled = TextScale.selectable(a.client.active))
         WideButton(Icons.Filled.Keyboard, "Keyboard", a.keyboardUp, a.onKeyboard)
-        WideButton(Icons.Filled.DesktopMac, "Desktop", a.client.active == StreamSource.Desktop, a.onDesktop)
+        WideButton(Icons.Filled.DesktopMac, a.client.desktopButton.label, a.client.active == StreamSource.Desktop, a.onDesktop, desktop = a.client.desktopButton)
         if (!withMenus && a.client.hasMenus) WideButton(Icons.Filled.Menu, "Menus", a.overlay == Overlay.MENUS, a.onMenus)
         WideButton(Icons.Filled.Tune, "Settings", a.overlay == Overlay.SETTINGS, a.onSettings)
     }
 }
 
 @Composable
-private fun RowScope.WideButton(icon: ImageVector?, description: String, lit: Boolean, onClick: () -> Unit, label: String? = null, enabled: Boolean = true) {
+private fun RowScope.WideButton(icon: ImageVector?, description: String, lit: Boolean, onClick: () -> Unit, label: String? = null, enabled: Boolean = true, desktop: DesktopDisplays.Button? = null) {
     Box(
         Modifier.weight(1f).height(50.dp).clip(RoundedCornerShape(12.dp)).alpha(if (enabled) 1f else 0.4f)
             .background(if (lit) SillColors.accent.copy(alpha = 0.25f) else SillColors.surfaceHigh)
-            .clickable(enabled = enabled, onClick = onClick)
+            .clickable(enabled = enabled, onClickLabel = desktop?.accessibilityHint, onClick = onClick)
+            .then(desktopDescription(desktop))
             .then(if (enabled) Modifier else Modifier.semantics { stateDescription = TextScale.UNAVAILABLE_HINT }),
         contentAlignment = Alignment.Center,
     ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            if (icon != null) Icon(icon, description, tint = if (lit) SillColors.accent else Color.White, modifier = Modifier.size(22.dp))
+        Column(Modifier.then(if (desktop != null) Modifier.clearAndSetSemantics {} else Modifier), horizontalAlignment = Alignment.CenterHorizontally) {
+            if (icon != null) ButtonIcon(icon, description, lit, desktop, Modifier.size(22.dp))
             else Text(label ?: description, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, color = if (lit) SillColors.accent else Color.White)
-            Text(description, fontSize = 10.sp, color = SillColors.secondaryText, maxLines = 1)
+            Text(description, fontSize = 10.sp, color = SillColors.secondaryText, maxLines = 1,
+                lineHeight = if (desktop != null) 12.sp else androidx.compose.ui.unit.TextUnit.Unspecified)
+            desktop?.let { DesktopStops(it) }
         }
     }
 }
 
 @Composable
-private fun BarButton(icon: ImageVector, description: String, lit: Boolean, onClick: () -> Unit) {
+private fun BarButton(icon: ImageVector, description: String, lit: Boolean, onClick: () -> Unit, desktop: DesktopDisplays.Button? = null) {
     Box(
         Modifier.padding(horizontal = 2.dp).size(44.dp).clip(RoundedCornerShape(10.dp))
-            .background(if (lit) SillColors.accent.copy(alpha = 0.25f) else Color.Transparent).clickable(onClick = onClick),
+            .background(if (lit) SillColors.accent.copy(alpha = 0.25f) else Color.Transparent)
+            .clickable(onClickLabel = desktop?.accessibilityHint, onClick = onClick).then(desktopDescription(desktop)),
         contentAlignment = Alignment.Center,
-    ) { Icon(icon, description, tint = if (lit) SillColors.accent else Color.White) }
+    ) {
+        Column(Modifier.then(if (desktop != null) Modifier.clearAndSetSemantics {} else Modifier), horizontalAlignment = Alignment.CenterHorizontally) {
+            ButtonIcon(icon, description, lit, desktop, Modifier.size(24.dp))
+            desktop?.let { DesktopStops(it) }
+        }
+    }
+}
+
+private fun desktopDescription(button: DesktopDisplays.Button?): Modifier = if (button == null) Modifier else Modifier.semantics {
+    contentDescription = listOfNotNull(button.accessibilityLabel, button.accessibilityValue).joinToString(", ")
+}
+
+/** A dashed screen on the Virtual stop, without changing the bar's touch target. */
+@Composable
+private fun ButtonIcon(icon: ImageVector, description: String, lit: Boolean, desktop: DesktopDisplays.Button?, modifier: Modifier) {
+    val tint = if (lit) SillColors.accent else Color.White
+    if (desktop?.onVirtual == true) Canvas(modifier) {
+        drawRect(tint, topLeft = Offset(2.dp.toPx(), 4.dp.toPx()),
+            size = Size(size.width - 4.dp.toPx(), size.height - 8.dp.toPx()),
+            style = Stroke(width = 1.5.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(3.dp.toPx(), 2.dp.toPx()))))
+    } else Icon(icon, description, modifier, tint = tint)
+}
+
+@Composable
+private fun DesktopStops(button: DesktopDisplays.Button) {
+    if (button.dots > 0) Row(Modifier.height(8.dp), horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
+        repeat(button.dots) { i ->
+            Box(Modifier.size(3.dp).background(if (i + 1 == button.lit) SillColors.accent else SillColors.tertiaryText, CircleShape))
+        }
+    }
+    button.counter?.let { Text(it, fontSize = 8.sp, lineHeight = 9.sp, color = SillColors.accent, maxLines = 1) }
 }
 
 @Composable

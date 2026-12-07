@@ -34,6 +34,7 @@ import me.saffer.sill.android.net.SavedMacs
 import me.saffer.sill.android.net.Session
 import me.saffer.sill.android.protocol.AppInfo
 import me.saffer.sill.android.protocol.Blobs
+import me.saffer.sill.android.protocol.DesktopDisplays
 import me.saffer.sill.android.protocol.Goodbye
 import me.saffer.sill.android.protocol.HostSettingsState
 import me.saffer.sill.android.protocol.Input
@@ -86,6 +87,12 @@ class SillClient(private val app: Context) : Session.Listener, VideoDecoder.Even
     var macName by mutableStateOf("Mac"); private set
     var windows by mutableStateOf(listOf<WindowInfo>()); private set
     var active by mutableStateOf<StreamSource>(StreamSource.None); private set
+    var desktopDisplays by mutableStateOf<Int?>(null); private set
+    var desktopDisplay by mutableStateOf<Int?>(null); private set
+    var desktopDisplayNames by mutableStateOf<List<String>?>(null); private set
+    var desktopVirtual by mutableStateOf<Int?>(null); private set
+    val desktopButton get() = DesktopDisplays.button(desktopDisplays, desktopDisplay, desktopDisplayNames,
+        active == StreamSource.Desktop, desktopVirtual)
     val thumbnails = mutableStateMapOf<Long, ImageBitmap>()
     val icons = mutableStateMapOf<String, ImageBitmap>()
     var apps by mutableStateOf(listOf<AppInfo>()); private set
@@ -144,6 +151,8 @@ class SillClient(private val app: Context) : Session.Listener, VideoDecoder.Even
 
     // This device's own settings, never sent.
     private val prefs = app.getSharedPreferences("sill", Context.MODE_PRIVATE)
+    var shakeShowsControls by mutableStateOf(prefs.getBoolean("shakeToShowControls", true)); private set
+    fun changeShakeShowsControls(on: Boolean) { noteAction(); shakeShowsControls = on; prefs.edit().putBoolean("shakeToShowControls", on).apply() }
     var gesturesEnabled by mutableStateOf(prefs.getBoolean("trackpadGestures", true)); private set
     var showHud by mutableStateOf(prefs.getBoolean("hud", false)); private set
     fun setGestures(on: Boolean) { gesturesEnabled = on; prefs.edit().putBoolean("trackpadGestures", on).apply() }
@@ -162,6 +171,8 @@ class SillClient(private val app: Context) : Session.Listener, VideoDecoder.Even
     /** Show Keyboard in Text Fields: the keyboard comes up by itself when the Mac's focus is in a text field (kind 64). */
     var autoKeyboard by mutableStateOf(prefs.getBoolean("autoKeyboard", true)); private set
     fun changeAutoKeyboard(on: Boolean) { noteAction(); autoKeyboard = on; prefs.edit().putBoolean("autoKeyboard", on).apply() }
+    var fitAboveKeyboard by mutableStateOf(prefs.getBoolean("fitAboveKeyboard", true)); private set
+    fun changeFitAboveKeyboard(on: Boolean) { noteAction(); fitAboveKeyboard = on; prefs.edit().putBoolean("fitAboveKeyboard", on).apply() }
     /** The Mac's last kind 64, and a count of them: a click in a field sends the same focus again, which counts. */
     var macTextFocus by mutableStateOf<TextFocus?>(null); private set
     var textFocusCount by mutableIntStateOf(0); private set
@@ -556,6 +567,7 @@ class SillClient(private val app: Context) : Session.Listener, VideoDecoder.Even
         params = null
         sessionReady = false
         windows = emptyList(); active = StreamSource.None; previousActive = StreamSource.None
+        desktopDisplays = null; desktopDisplay = null; desktopDisplayNames = null; desktopVirtual = null
         thumbnails.clear(); apps = emptyList(); videoSize = null; cursor = null; stats = null
         hasSettings = false; hostState = null; shownSettings = null; ledger.reset(); settingsRevision++
         menuState.reset(); menuRevision++; hasMenus = false
@@ -708,6 +720,10 @@ class SillClient(private val app: Context) : Session.Listener, VideoDecoder.Even
         thumbnails.keys.retainAll(ids)
         val was = active
         active = list.active
+        desktopDisplays = list.desktopDisplays
+        desktopDisplay = list.desktopDisplay
+        desktopDisplayNames = list.desktopDisplayNames
+        desktopVirtual = list.desktopVirtual
         if (first) {
             sessionReady = true
             phase = Phase.Streaming
@@ -914,6 +930,16 @@ class SillClient(private val app: Context) : Session.Listener, VideoDecoder.Even
 
     // MARK: what the screens do
 
+    /** Only the Desktop button steps; automatic Desktop requests still select it. */
+    fun tapDesktop() {
+        if (!DesktopDisplays.tapSendsNext(active == StreamSource.Desktop, desktopDisplays, desktopDisplay)) {
+            select(StreamSource.Desktop)
+            return
+        }
+        lastUserPickAt = SystemClock.uptimeMillis(); noteAction()
+        session?.send(Kind.NEXT_DISPLAY)
+    }
+
     fun select(source: StreamSource, user: Boolean = true) {
         val s = session ?: return
         onCaretMayMove?.invoke()
@@ -922,6 +948,8 @@ class SillClient(private val app: Context) : Session.Listener, VideoDecoder.Even
     }
 
     fun launch(app: AppInfo) {
+        // The Mac picks its window, or opens it on the shown Virtual Desktop and keeps the stream there.
+        // Never follow this with a window pick or wait for one before closing the Apps drawer.
         onCaretMayMove?.invoke()
         lastUserPickAt = SystemClock.uptimeMillis(); noteAction()
         session?.sendJson(Kind.LAUNCH_APP, Payloads.launchApp(app.bundleID))
