@@ -64,6 +64,8 @@ import me.saffer.sill.android.protocol.TextScale
 import me.saffer.sill.android.protocol.QualityPreset
 import me.saffer.sill.android.protocol.SettingsChange
 import me.saffer.sill.android.protocol.StreamSource
+import me.saffer.sill.android.protocol.VirtualDesktopState
+import me.saffer.sill.android.protocol.VirtualDesktopWords
 import me.saffer.sill.android.video.VideoDecoder
 
 @Composable
@@ -82,7 +84,7 @@ private fun PanelFrame(modifier: Modifier, title: String, onDone: () -> Unit, ba
     }
 }
 
-/** The Apps drawer: the Mac's windows and the Desktop, then every installed app (launching one streams its first window). */
+/** The Apps drawer: windows, Desktop and installed apps. A launch on the Virtual Desktop stays there. */
 @Composable
 fun AppsPanel(client: SillClient, modifier: Modifier, onDone: () -> Unit) {
     var query by remember { mutableStateOf("") }
@@ -214,6 +216,24 @@ fun SettingsPanel(client: SillClient, modifier: Modifier, onDone: () -> Unit, on
                     client.changeSettings(SettingsChange(virtualDisplay = it))
                 }
                 state?.virtualDisplayNote?.let { Note(it) }
+                s.virtualDesktop?.let { on ->
+                    val vstate = state?.virtualDesktopState
+                    val paired = client.sessionPaired == true
+                    Toggle(VirtualDesktopWords.name, on, enabled = paired && (on || vstate?.available != false),
+                        pending = client.ledger.isPending(me.saffer.sill.android.client.SettingsLedger.Field.VIRTUAL_DESKTOP)) {
+                        client.changeSettings(SettingsChange(virtualDesktop = it))
+                    }
+                    s.virtualDesktopApps?.let { apps ->
+                        Toggle(VirtualDesktopWords.appsRow, apps, enabled = paired && on,
+                            pending = client.ledger.isPending(me.saffer.sill.android.client.SettingsLedger.Field.VIRTUAL_DESKTOP_APPS)) {
+                            client.changeSettings(SettingsChange(virtualDesktopApps = it))
+                        }
+                    }
+                    val warning = if (!paired) VirtualDesktopWords.unpaired(client.macName) else vstate?.note
+                    warning?.let { Text(it, fontSize = 12.sp, color = SillColors.accent, lineHeight = 16.sp) }
+                    Note(VirtualDesktopWords.panelFootnote(on, client.macName, vstate?.size?.let { VirtualDesktopState.parse(it) }, vstate?.hz))
+                    if (s.virtualDesktopApps != null) Note(VirtualDesktopWords.appsPanelFootnote(on))
+                }
                 s.directWireless?.let { dw ->
                     // Every device sees it; only a paired one at home changes it (HostSettingsState.sessionPaired).
                     val canChange = client.sessionPaired != false && state?.away?.thisConnectionAway != true

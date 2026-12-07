@@ -125,6 +125,8 @@ object Payloads {
         change.virtualDisplay?.let { o.put("virtualDisplay", it) }
         change.directWireless?.let { o.put("directWireless", it) }
         change.sendAudio?.let { o.put("sendAudio", it) }
+        change.virtualDesktop?.let { o.put("virtualDesktop", it) }
+        change.virtualDesktopApps?.let { o.put("virtualDesktopApps", it) }
         return o.toString()
     }
 
@@ -175,6 +177,11 @@ data class WindowList(
     val offConsole: Boolean? = null,
     /** With `locked` and `offConsole`: the Mac shows this account's own desktop anyway, to look at. */
     val offConsoleView: Boolean? = null,
+    /** The Desktop's stops and the one shown, counting from 1; nil from older Macs. */
+    val desktopDisplays: Int? = null,
+    val desktopDisplay: Int? = null,
+    val desktopDisplayNames: List<String>? = null,
+    val desktopVirtual: Int? = null,
 ) {
     companion object {
         fun parse(bytes: ByteArray): WindowList? = runCatching {
@@ -197,6 +204,12 @@ data class WindowList(
                 locked = o.optBooleanOrNull("locked"),
                 offConsole = o.optBooleanOrNull("offConsole"),
                 offConsoleView = o.optBooleanOrNull("offConsoleView"),
+                desktopDisplays = o.optIntOrNull("desktopDisplays"),
+                desktopDisplay = o.optIntOrNull("desktopDisplay"),
+                desktopDisplayNames = o.optJSONArray("desktopDisplayNames")?.let { names ->
+                    (0 until names.length()).map { names.getString(it) }
+                },
+                desktopVirtual = o.optIntOrNull("desktopVirtual"),
             )
         }.getOrNull()
     }
@@ -219,6 +232,9 @@ data class StreamSettings(
     val directWireless: Boolean?,
     /** Send Audio, for every device; nil: a Mac without sound (the switch shows off, disabled). */
     val sendAudio: Boolean? = null,
+    /** Nil: a Mac without this setting. */
+    val virtualDesktop: Boolean? = null,
+    val virtualDesktopApps: Boolean? = null,
 )
 
 data class SettingsChange(
@@ -229,9 +245,11 @@ data class SettingsChange(
     val virtualDisplay: Boolean? = null,
     val directWireless: Boolean? = null,
     val sendAudio: Boolean? = null,
+    val virtualDesktop: Boolean? = null,
+    val virtualDesktopApps: Boolean? = null,
 ) {
     val isEmpty get() = maxFPS == null && bitrate == null && captureScale == null && prioritizeSpeed == null && virtualDisplay == null &&
-        directWireless == null && sendAudio == null
+        directWireless == null && sendAudio == null && virtualDesktop == null && virtualDesktopApps == null
 
     fun applied(s: StreamSettings) = s.copy(
         maxFPS = maxFPS ?: s.maxFPS,
@@ -241,10 +259,31 @@ data class SettingsChange(
         virtualDisplay = virtualDisplay ?: s.virtualDisplay,
         directWireless = directWireless ?: s.directWireless,
         sendAudio = sendAudio ?: s.sendAudio,
+        virtualDesktop = virtualDesktop ?: s.virtualDesktop,
+        virtualDesktopApps = virtualDesktopApps ?: s.virtualDesktopApps,
     )
 }
 
 data class RunningStream(val width: Int, val height: Int, val fps: Int, val mbps: Int, val onVirtualDisplay: Boolean)
+
+/** The Virtual Desktop as this connection sees it, in the Mac's own words. */
+data class VirtualDesktopState(val available: Boolean, val note: String?, val shown: Boolean, val size: String?, val hz: Int?) {
+    data class Size(val widthPt: Int, val heightPt: Int, val scale: Int)
+
+    companion object {
+        /** "1218x800@2": points and scale; nil for anything else. */
+        fun parse(size: String): Size? {
+            val at = size.split('@')
+            if (at.size != 2) return null
+            val scale = at[1].toIntOrNull()?.takeIf { it > 0 } ?: return null
+            val wh = at[0].split('x')
+            if (wh.size != 2) return null
+            val width = wh[0].toIntOrNull()?.takeIf { it > 0 } ?: return null
+            val height = wh[1].toIntOrNull()?.takeIf { it > 0 } ?: return null
+            return Size(width, height, scale)
+        }
+    }
+}
 
 data class AwayQuality(
     val homeBitrate: Int, val homeCaptureScale: Double, val awayBitrate: Int, val awayCaptureScale: Double,
@@ -272,7 +311,10 @@ data class HostSettingsState(
     val audioNote: String? = null,
     /** This connection's key is on the Mac's trust list (only then may it change Direct Wireless); nil from older Macs. */
     val sessionPaired: Boolean? = null,
+    val virtualDesktopState: VirtualDesktopState? = null,
 ) {
+    val opensAppsOnVirtualDesktop get() = settings.virtualDesktopApps == true && virtualDesktopState?.shown == true
+
     companion object {
         fun parse(bytes: ByteArray): HostSettingsState? = runCatching {
             val o = JSONObject(String(bytes, Charsets.UTF_8))
@@ -285,6 +327,8 @@ data class HostSettingsState(
                 virtualDisplay = s.getBoolean("virtualDisplay"),
                 directWireless = s.optBooleanOrNull("directWireless"),
                 sendAudio = s.optBooleanOrNull("sendAudio"),
+                virtualDesktop = s.optBooleanOrNull("virtualDesktop"),
+                virtualDesktopApps = s.optBooleanOrNull("virtualDesktopApps"),
             )
             val stream = o.optJSONObject("stream")?.let {
                 RunningStream(it.optInt("width"), it.optInt("height"), it.optInt("fps"), it.optInt("mbps"), it.optBoolean("onVirtualDisplay"))
@@ -313,6 +357,10 @@ data class HostSettingsState(
                 link = link,
                 audioNote = o.optStringOrNull("audioNote"),
                 sessionPaired = o.optBooleanOrNull("sessionPaired"),
+                virtualDesktopState = o.optJSONObject("virtualDesktopState")?.let {
+                    VirtualDesktopState(it.getBoolean("available"), it.optStringOrNull("note"), it.getBoolean("shown"),
+                        it.optStringOrNull("size"), it.optIntOrNull("hz"))
+                },
             )
         }.getOrNull()
     }
