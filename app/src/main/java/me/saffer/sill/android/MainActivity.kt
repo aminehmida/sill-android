@@ -26,6 +26,20 @@ import me.saffer.sill.android.ui.StreamScreen
 
 class MainActivity : ComponentActivity() {
     private lateinit var client: SillClient
+    private var fullScreen by mutableStateOf(false)
+    private var streaming = false
+    private lateinit var fullScreenControls: me.saffer.sill.android.ui.FullScreenControls
+
+    private fun changeFullScreen(on: Boolean) {
+        fullScreen = on
+        fullScreenControls.enabled = on
+        immersive(streaming)
+    }
+
+    override fun dispatchTouchEvent(event: android.view.MotionEvent): Boolean =
+        if (::fullScreenControls.isInitialized) fullScreenControls.dispatch(event) { super.dispatchTouchEvent(it) }
+        else super.dispatchTouchEvent(event)
+
     /** A sill://pair link another app handed over: always confirmed first (iOS does the same). */
     private var pendingLink by mutableStateOf<String?>(null)
 
@@ -33,13 +47,17 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         client = SillClient.get(this)
+        fullScreenControls = me.saffer.sill.android.ui.FullScreenControls(this,
+            shakeEnabled = { client.shakeShowsControls }, showControls = { changeFullScreen(false) })
+        changeFullScreen(savedInstanceState?.getBoolean("fullScreen") == true)
         if (client.clipboard == null) client.clipboard = me.saffer.sill.android.clipboard.ClipboardSync(applicationContext)
         if (client.sound == null) client.sound = me.saffer.sill.android.audio.MacSound(applicationContext).also { it.onHeadphonesOut = client::headphonesOut }
         handle(intent)
         setContent {
             SillTheme {
                 androidx.compose.material3.Surface(color = androidx.compose.ui.graphics.Color.Black, contentColor = androidx.compose.ui.graphics.Color.White) {
-                    SillApp(client, pendingLink, onLinkAnswered = { pendingLink = null }, onStreaming = ::immersive, onHoldAwake = ::holdAwake)
+                    SillApp(client, pendingLink, onLinkAnswered = { pendingLink = null }, onStreaming = { streaming = it; if (!it) changeFullScreen(false); immersive(it) }, onHoldAwake = ::holdAwake,
+                        fullScreen = fullScreen, onFullScreen = ::changeFullScreen)
                 }
             }
         }
@@ -53,16 +71,24 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         client.onForeground()
+        fullScreenControls.start()
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) immersive(streaming)
         (client.clipboard as? me.saffer.sill.android.clipboard.ClipboardSync)?.onFocusChanged(hasFocus)
     }
 
     override fun onStop() {
+        fullScreenControls.stop()
         super.onStop()
         if (!isChangingConfigurations) client.onStopped()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putBoolean("fullScreen", fullScreen)
+        super.onSaveInstanceState(outState)
     }
 
     private fun handle(intent: Intent?) {
@@ -106,13 +132,13 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun SillApp(client: SillClient, pendingLink: String?, onLinkAnswered: () -> Unit, onStreaming: (Boolean) -> Unit, onHoldAwake: (Boolean) -> Unit) {
+fun SillApp(client: SillClient, pendingLink: String?, onLinkAnswered: () -> Unit, onStreaming: (Boolean) -> Unit, onHoldAwake: (Boolean) -> Unit, fullScreen: Boolean = false, onFullScreen: (Boolean) -> Unit = {}) {
     val phase = client.phase
     val streaming = phase is SillClient.Phase.Streaming || (phase is SillClient.Phase.Connecting && phase.reconnecting)
     LaunchedEffect(streaming) { onStreaming(streaming) }
     val holdAwake = client.holdAwake
     LaunchedEffect(holdAwake) { onHoldAwake(holdAwake) }
-    if (streaming) StreamScreen(client) else ConnectScreen(client)
+    if (streaming) StreamScreen(client, fullScreen, onFullScreen) else ConnectScreen(client)
 
     if (pendingLink != null) {
         val name = (PairLink.parse(pendingLink) as? PairLink.Companion.Result.Ok)?.link?.name

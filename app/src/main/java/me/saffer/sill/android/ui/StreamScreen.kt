@@ -130,9 +130,15 @@ class Latch {
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun StreamScreen(client: SillClient) {
+fun StreamScreen(client: SillClient, fullScreen: Boolean = false, onFullScreen: (Boolean) -> Unit = {}) {
     var overlay by remember { mutableStateOf(Overlay.NONE) }
     var confirmLeave by remember { mutableStateOf(false) }
+    LaunchedEffect(client.phase) {
+        if (client.phase !is SillClient.Phase.Streaming) onFullScreen(false)
+    }
+    LaunchedEffect(client.active, client.lockShade) {
+        if (client.active == StreamSource.None || client.lockShade != null) onFullScreen(false)
+    }
     val latch = remember { Latch() }
     var sink by remember { mutableStateOf<KeyboardSink?>(null) }
     // The picture's zoom: the screen's, so a turn's other layout keeps it (iOS's StreamZoomModel).
@@ -153,6 +159,21 @@ fun StreamScreen(client: SillClient) {
         if (overlay == Overlay.NONE) sink?.requestFocus()
     }
 
+    var restoreKeyboard by remember { mutableStateOf(false) }
+    LaunchedEffect(fullScreen) {
+        if (fullScreen) {
+            restoreKeyboard = keyboardWanted || imeVisible
+            sink?.hide()
+            keyboardWanted = false
+            overlay = Overlay.NONE
+            latch.spend()
+        } else if (restoreKeyboard) {
+            restoreKeyboard = false
+            keyboardWanted = true
+            sink?.show()
+        }
+    }
+
     fun toggleKeyboard() {
         val s = sink ?: return
         keyboardByFocus = false
@@ -163,7 +184,7 @@ fun StreamScreen(client: SillClient) {
     LaunchedEffect(client.textFocusCount) {
         val focus = client.macTextFocus ?: return@LaunchedEffect
         val s = sink ?: return@LaunchedEffect
-        if (!client.autoKeyboard || overlay != Overlay.NONE) return@LaunchedEffect
+        if (fullScreen || !client.autoKeyboard || overlay != Overlay.NONE) return@LaunchedEffect
         val up = keyboardWanted || imeVisible
         if (focus.editable && !up) { keyboardWanted = true; keyboardByFocus = true; s.show() }
         else if (!focus.editable && up && keyboardByFocus) { keyboardWanted = false; keyboardByFocus = false; s.hide() }
@@ -178,6 +199,7 @@ fun StreamScreen(client: SillClient) {
 
     BackHandler(enabled = true) {
         when {
+            fullScreen -> onFullScreen(false)
             overlay != Overlay.NONE -> overlay = Overlay.NONE
             else -> confirmLeave = true
         }
@@ -222,6 +244,13 @@ fun StreamScreen(client: SillClient) {
             modifier = Modifier.size(1.dp),
         )
         when {
+            fullScreen -> StreamPicture(client,
+                Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.displayCutout)
+                    .semantics {
+                        contentDescription = "${client.macName}’s picture. Sill’s controls are hidden."
+                        onClick("Show Controls") { onFullScreen(false); true }
+                    },
+                onTouched = { false }, chipShown = false, zoom = zoom, composing = null)
             !portrait -> Column(Modifier.fillMaxSize()) {
                 LandscapeBar(bar)
                 StreamPicture(
@@ -273,7 +302,7 @@ fun StreamScreen(client: SillClient) {
         // picture's bottom left instead.
         val imeTopPx = constraints.maxHeight - WindowInsets.ime.getBottom(density)
         val rowPx = with(density) { 52.dp.toPx() }
-        if (portrait && imeVisible && keyRowBottom > imeTopPx) {
+        if (!fullScreen && portrait && imeVisible && keyRowBottom > imeTopPx) {
             val roomAboveKeyboard = fold == null || imeTopPx - rowPx >= fold.second
             if (roomAboveKeyboard) {
                 Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().imePadding().background(SillColors.bar)) {
@@ -300,7 +329,7 @@ fun StreamScreen(client: SillClient) {
         Box(Modifier.fillMaxSize().padding(top = panelTop)) {
             when (overlay) {
                 Overlay.APPS -> AppsPanel(client, Modifier.align(Alignment.TopStart), onDone = { overlay = Overlay.NONE })
-                Overlay.SETTINGS -> SettingsPanel(client, Modifier.align(Alignment.TopEnd), onDone = { overlay = Overlay.NONE }, onDisconnect = { overlay = Overlay.NONE; client.disconnect() })
+                Overlay.SETTINGS -> SettingsPanel(client, Modifier.align(Alignment.TopEnd), onDone = { overlay = Overlay.NONE }, onDisconnect = { overlay = Overlay.NONE; client.disconnect() }, onFullScreen = { overlay = Overlay.NONE; onFullScreen(true) })
                 Overlay.MENUS -> MenusPanel(client, Modifier.align(Alignment.TopEnd), onDone = { overlay = Overlay.NONE })
                 Overlay.SCALE -> ScalePanel(client, Modifier.align(Alignment.TopEnd), onDone = { overlay = Overlay.NONE })
                 Overlay.NONE -> Unit
@@ -316,7 +345,7 @@ fun StreamScreen(client: SillClient) {
             else if (overlay != Overlay.NONE) linkLine = null
             else { kotlinx.coroutines.delay(me.saffer.sill.android.protocol.AwayCopy.LINGER_MS); linkLine = null }
         }
-        if (client.notice == null) linkLine?.let { n ->
+        if (!fullScreen && client.notice == null) linkLine?.let { n ->
             Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 28.dp, start = 24.dp, end = 24.dp)
                 .clip(RoundedCornerShape(14.dp)).background(Color(0xE6202226)).padding(horizontal = 16.dp, vertical = 10.dp)
                 .semantics { liveRegion = androidx.compose.ui.semantics.LiveRegionMode.Polite }) {
@@ -325,7 +354,7 @@ fun StreamScreen(client: SillClient) {
         }
 
         // The Mac's notices, the reconnect, the HUD.
-        client.notice?.let { n ->
+        if (!fullScreen) client.notice?.let { n ->
             Box(Modifier.align(Alignment.BottomCenter).padding(bottom = 28.dp, start = 24.dp, end = 24.dp)
                 .clip(RoundedCornerShape(14.dp)).background(Color(0xE6202226)).padding(horizontal = 16.dp, vertical = 10.dp)) {
                 Text(n, fontSize = 14.sp)
@@ -341,7 +370,7 @@ fun StreamScreen(client: SillClient) {
                 }
             }
         }
-        if (client.showHud) client.stats?.let { s ->
+        if (!fullScreen && client.showHud) client.stats?.let { s ->
             Text(
                 "${s.fps} fps · age ${s.frameAgeMs} ms · dec ${client.decoder.decodeLatencyMs} ms · rtt ${s.rttMs}/${s.rttMaxMs} ms · ${client.videoSize?.let { "${it.first}×${it.second}" } ?: "–"}",
                 fontSize = 11.sp, color = Color(0xFFB6FFB0),

@@ -151,6 +151,8 @@ class SillClient(private val app: Context) : Session.Listener, VideoDecoder.Even
 
     // This device's own settings, never sent.
     private val prefs = app.getSharedPreferences("sill", Context.MODE_PRIVATE)
+    var shakeShowsControls by mutableStateOf(prefs.getBoolean("shakeToShowControls", true)); private set
+    fun changeShakeShowsControls(on: Boolean) { noteAction(); shakeShowsControls = on; prefs.edit().putBoolean("shakeToShowControls", on).apply() }
     var gesturesEnabled by mutableStateOf(prefs.getBoolean("trackpadGestures", true)); private set
     var showHud by mutableStateOf(prefs.getBoolean("hud", false)); private set
     fun setGestures(on: Boolean) { gesturesEnabled = on; prefs.edit().putBoolean("trackpadGestures", on).apply() }
