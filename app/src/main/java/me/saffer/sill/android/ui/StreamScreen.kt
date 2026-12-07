@@ -218,7 +218,7 @@ fun StreamScreen(client: SillClient) {
                 LandscapeBar(bar)
                 StreamPicture(
                     client, Modifier.weight(1f).fillMaxWidth().then(if (imeVisible) Modifier.imePadding() else Modifier),
-                    reportSize = !imeVisible, onTouched = closePanel, chipCorner = Alignment.TopEnd, chipShown = overlay == Overlay.NONE, zoom = zoom, composing = sink?.composingText,
+                    reportSize = !imeVisible || (client.fitAboveKeyboard && client.active is StreamSource.Window), onTouched = closePanel, chipCorner = Alignment.TopEnd, chipShown = overlay == Overlay.NONE, zoom = zoom, composing = sink?.composingText,
                 )
             }
             wide && foldTop != null && foldTop > 160.dp -> Column(Modifier.fillMaxSize().navigationBarsPadding()) {

@@ -162,6 +162,8 @@ class SillClient(private val app: Context) : Session.Listener, VideoDecoder.Even
     /** Show Keyboard in Text Fields: the keyboard comes up by itself when the Mac's focus is in a text field (kind 64). */
     var autoKeyboard by mutableStateOf(prefs.getBoolean("autoKeyboard", true)); private set
     fun changeAutoKeyboard(on: Boolean) { noteAction(); autoKeyboard = on; prefs.edit().putBoolean("autoKeyboard", on).apply() }
+    var fitAboveKeyboard by mutableStateOf(prefs.getBoolean("fitAboveKeyboard", true)); private set
+    fun changeFitAboveKeyboard(on: Boolean) { noteAction(); fitAboveKeyboard = on; prefs.edit().putBoolean("fitAboveKeyboard", on).apply() }
     /** The Mac's last kind 64, and a count of them: a click in a field sends the same focus again, which counts. */
     var macTextFocus by mutableStateOf<TextFocus?>(null); private set
     var textFocusCount by mutableIntStateOf(0); private set
